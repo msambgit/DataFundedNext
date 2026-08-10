@@ -1,0 +1,30 @@
+POST http://localhost:5000/api/analyze
+Accept: application/json
+Content-Type: application/json
+
+{
+  "token": "62942852|nFoRcLXZWTIB7KBLWZqn5b4dQnnqM9seyCznmWyp0ef64ba5",
+  "accounts": "14113303 14079597"
+}
+
+<> 2026-08-09T171422.200.json
+
+###
+GET http://localhost:5000/api/analyze
+Accept: application/json
+Content-Type: application/json
+
+{
+  "token": "62942852|nFoRcLXZWTIB7KBLWZqn5b4dQnnqM9seyCznmWyp0ef64ba5",
+  "accounts": "14113303 14079597"
+}
+
+<> 2026-08-09T171240.405.html
+
+###
+GET http://localhost:5000/api/analyze
+Accept: application/json
+
+<> 2026-08-09T165616.405.html
+
+###

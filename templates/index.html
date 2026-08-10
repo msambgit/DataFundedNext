@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Analytique Multi-Comptes — SMC & Performance</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        darkbg: '#0F172A',
+                        cardbg: '#1E293B',
+                        cardborder: '#334155',
+                        brandaccent: '#6366F1',
+                        profitgreen: '#10B981',
+                        lossred: '#EF4444'
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body { font-family: 'Inter', system-ui, -apple-system, sans-serif; background-color: #0B0F19; color: #F8FAFC; margin: 0; display: flex; }
+        .glass-panel { background: #1E293B; border: 1px solid #334155; border-radius: 0.75rem; }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #0F172A; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+
+        :root {
+            --bg-sidebar: #121829;
+            --active-blue: #2563eb;
+            --text-color: #94a3b8;
+            --text-active: #ffffff;
+            --card-bg: #1e293b;
+        }
+
+        /* Sidebar Latérale FundedNext */
+        .sidebar {
+            width: 260px;
+            height: 100vh;
+            background-color: var(--bg-sidebar);
+            padding: 20px 15px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            border-right: 1px solid #1e293b;
+            position: fixed;
+            top: 0;
+            left: 0;
+            z-index: 50;
+            overflow-y: auto;
+        }
+
+        .sidebar-title {
+            font-size: 0.70rem;
+            text-transform: uppercase;
+            color: #64748b;
+            margin: 15px 0 5px 10px;
+            font-weight: 700;
+            letter-spacing: 0.05em;
+        }
+
+        .nav-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 14px;
+            color: var(--text-color);
+            text-decoration: none;
+            border-radius: 10px;
+            font-weight: 500;
+            font-size: 0.90rem;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .nav-item:hover {
+            background-color: rgba(255, 255, 255, 0.05);
+            color: var(--text-active);
+        }
+
+        .nav-item.active {
+            background-color: var(--active-blue);
+            color: var(--text-active);
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+        }
+
+        .main-content {
+            margin-left: 260px;
+            padding: 25px;
+            width: calc(100% - 260px);
+            min-height: 100vh;
+        }
+    </style>
+</head>
+<body class="custom-scrollbar">
+
+    <!-- BARRE DE MENU LATÉRALE (STYLE FUNDEDNEXT) -->
+    <aside class="sidebar custom-scrollbar">
+        <div class="flex items-center gap-2 px-2 py-3 text-sky-400 font-extrabold text-lg border-b border-slate-800/80 mb-2">
+            <i class="fa-solid fa-chart-line text-indigo-500"></i>
+            <span>ANALYTICS SMC</span>
+        </div>
+
+        <a class="nav-item active" onclick="switchTab('dashboard', this)">
+            <i class="fa-solid fa-gauge"></i> Vue Globale
+        </a>
+
+        <div class="sidebar-title">Outils & Simulations</div>
+
+        <a class="nav-item" onclick="loadTool('series', this)">
+            <i class="fa-solid fa-chart-bar"></i> Analyse des Séries
+        </a>
+        <a class="nav-item" onclick="loadTool('montecarlo', this)">
+            <i class="fa-solid fa-dice"></i> Monte-Carlo (50 trades)
+        </a>
+        <a class="nav-item" onclick="loadTool('risksizing', this)">
+            <i class="fa-solid fa-bullseye"></i> Dynamic Risk Sizing
+        </a>
+        <a class="nav-item" onclick="loadTool('overtrading', this)">
+            <i class="fa-solid fa-triangle-exclamation"></i> Overtrading & Revenge
+        </a>
+
+        <div class="sidebar-title">Analyses Paires & Timing</div>
+
+        <a class="nav-item" onclick="loadTool('timing', this)">
+            <i class="fa-solid fa-clock"></i> Moments & Killzones
+        </a>
+    </aside>
+
+    <!-- CONTENU PRINCIPAL -->
+    <div class="main-content">
+
+        <!-- HEADER & CONFIGURATION -->
+        <header class="max-w-7xl mx-auto mb-8">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+                <div>
+                    <h1 class="text-2xl md:text-3xl font-bold text-white flex items-center gap-3">
+                        Dashboard Multi-Comptes
+                    </h1>
+                    <p class="text-slate-400 text-sm mt-1">Analyse normalisée (%), Corrélations globales & Classements d'Efficience SMC</p>
+                </div>
+                <div class="flex items-center gap-2 bg-indigo-950/40 border border-indigo-500/30 px-3 py-1.5 rounded-lg text-indigo-300 text-xs">
+                    <i class="fa-solid fa-clock"></i> Fuseau Horaire : <strong>Dakar (GMT+0)</strong>
+                </div>
+            </div>
+
+            <!-- Formulaire de Connexion -->
+            <div class="glass-panel p-5">
+                <form id="analyze-form" class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                    <div class="md:col-span-5">
+                        <label class="block text-xs font-semibold text-slate-300 uppercase mb-2">Token MCP / FundedNext</label>
+                        <input type="password" id="mcp-token" required placeholder="Colle ton token Bearer ici..."
+                               class="w-full bg-slate-900 border border-slate-700 focus:border-indigo-500 rounded-lg px-4 py-2 text-sm text-white focus:outline-none transition">
+                    </div>
+                    <div class="md:col-span-5">
+                        <label class="block text-xs font-semibold text-slate-300 uppercase mb-2">Numéros de Comptes (séparés par un espace)</label>
+                        <input type="text" id="account-ids" required placeholder="ex: 123456 789012 345678"
+                               class="w-full bg-slate-900 border border-slate-700 focus:border-indigo-500 rounded-lg px-4 py-2 text-sm text-white focus:outline-none transition">
+                    </div>
+                    <div class="md:col-span-2">
+                        <button type="submit" id="btn-submit"
+                                class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-2 px-4 rounded-lg text-sm transition flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30">
+                            <i class="fa-solid fa-bolt"></i> Analyser
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </header>
+
+        <!-- ZONE D'ERREUR -->
+        <div id="error-box" class="max-w-7xl mx-auto mb-6 hidden">
+            <div class="bg-red-900/40 border border-red-500 text-red-200 px-4 py-3 rounded-lg flex items-center gap-3">
+                <i class="fa-solid fa-triangle-exclamation text-xl"></i>
+                <span id="error-message" class="text-sm">Une erreur est survenue.</span>
+            </div>
+        </div>
+
+        <!-- CONTENEUR DES OUTILS INTERACTIFS DE LA SIDEBAR -->
+        <div id="view-container" class="max-w-7xl mx-auto mb-8 hidden"></div>
+
+        <!-- DASHBOARD PRINCIPAL -->
+        <main id="dashboard" class="max-w-7xl mx-auto space-y-8 hidden">
+
+            <!-- METRIQUES DE BASE NORMALISÉES (%) -->
+            <section class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                <div class="glass-panel p-4">
+                    <span class="text-xs text-slate-400 block font-medium">PnL Total (%)</span>
+                    <span id="metric-pnl" class="text-xl font-bold mt-1 block">--</span>
+                </div>
+                <div class="glass-panel p-4">
+                    <span class="text-xs text-slate-400 block font-medium">Win Rate</span>
+                    <span id="metric-winrate" class="text-xl font-bold text-white mt-1 block">--</span>
+                </div>
+                <div class="glass-panel p-4">
+                    <span class="text-xs text-slate-400 block font-medium">Profit Factor</span>
+                    <span id="metric-pf" class="text-xl font-bold text-white mt-1 block">--</span>
+                </div>
+                <div class="glass-panel p-4">
+                    <span class="text-xs text-slate-400 block font-medium">Espérance / Trade (%)</span>
+                    <span id="metric-expectancy" class="text-xl font-bold mt-1 block">--</span>
+                </div>
+                <div class="glass-panel p-4">
+                    <span class="text-xs text-slate-400 block font-medium">Max Drawdown (%)</span>
+                    <span id="metric-maxdd" class="text-xl font-bold text-red-400 mt-1 block">--</span>
+                </div>
+                <div class="glass-panel p-4">
+                    <span class="text-xs text-slate-400 block font-medium">Sharpe / Sortino</span>
+                    <span id="metric-ratios" class="text-sm font-semibold text-slate-200 mt-1 block">--</span>
+                </div>
+            </section>
+
+            <!-- GRAPHIQUE D'ÉVOLUTION CUMULÉE (%) -->
+            <section class="glass-panel p-6">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-bold text-white flex items-center gap-2">
+                        <i class="fa-solid fa-chart-area text-indigo-400"></i> Courbe de Profit Cumulée Globale (%)
+                    </h2>
+                    <a href="/api/export/csv" id="btn-export-csv"
+                       class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-1.5 rounded-lg border border-slate-700 flex items-center gap-2 transition">
+                        <i class="fa-solid fa-download text-emerald-400"></i> Exporter CSV
+                    </a>
+                </div>
+                <div class="relative h-72 w-full">
+                    <canvas id="profitChart"></canvas>
+                </div>
+            </section>
+
+            <!-- GRILLE DE CLASSEMENTS : PAIRES ET HEURES -->
+            <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <!-- Classement des Paires -->
+                <div class="glass-panel p-5">
+                    <h3 class="text-md font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
+                        <i class="fa-solid fa-coins text-amber-400"></i> Classement des Paires
+                    </h3>
+                    <div class="space-y-4">
+                        <div>
+                            <span class="text-xs font-semibold text-emerald-400 uppercase tracking-wider block mb-2">🟢 Profitables</span>
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-xs text-left text-slate-300">
+                                    <thead class="bg-slate-800 text-slate-400 uppercase">
+                                        <tr>
+                                            <th class="p-2">Paire</th>
+                                            <th class="p-2">Trades</th>
+                                            <th class="p-2">PnL (%)</th>
+                                            <th class="p-2">WinRate</th>
+                                            <th class="p-2">Score</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="table-paires-top" class="divide-y divide-slate-700/50"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div>
+                            <span class="text-xs font-semibold text-red-400 uppercase tracking-wider block mb-2">⚠️ Perdantes</span>
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-xs text-left text-slate-300">
+                                    <thead class="bg-slate-800 text-slate-400 uppercase">
+                                        <tr>
+                                            <th class="p-2">Paire</th>
+                                            <th class="p-2">Trades</th>
+                                            <th class="p-2">PnL (%)</th>
+                                            <th class="p-2">WinRate</th>
+                                            <th class="p-2">Score</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="table-paires-flop" class="divide-y divide-slate-700/50"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Classement des Heures d'Entrée -->
+                <div class="glass-panel p-5">
+                    <h3 class="text-md font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
+                        <i class="fa-solid fa-clock text-blue-400"></i> Classement par Heures
+                    </h3>
+                    <div class="space-y-4">
+                        <div>
+                            <span class="text-xs font-semibold text-emerald-400 uppercase tracking-wider block mb-2">🟢 Heures Opportunes</span>
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-xs text-left text-slate-300">
+                                    <thead class="bg-slate-800 text-slate-400 uppercase">
+                                        <tr>
+                                            <th class="p-2">Heure</th>
+                                            <th class="p-2">Trades</th>
+                                            <th class="p-2">PnL (%)</th>
+                                            <th class="p-2">WinRate</th>
+                                            <th class="p-2">Score</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="table-heures-top" class="divide-y divide-slate-700/50"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div>
+                            <span class="text-xs font-semibold text-red-400 uppercase tracking-wider block mb-2">⚠️ Heures Défavorables</span>
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-xs text-left text-slate-300">
+                                    <thead class="bg-slate-800 text-slate-400 uppercase">
+                                        <tr>
+                                            <th class="p-2">Heure</th>
+                                            <th class="p-2">Trades</th>
+                                            <th class="p-2">PnL (%)</th>
+                                            <th class="p-2">WinRate</th>
+                                            <th class="p-2">Score</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="table-heures-flop" class="divide-y divide-slate-700/50"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- CLASSEMENT SESSIONS SMC & CORRÉLATIONS -->
+            <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <!-- Killzones SMC -->
+                <div class="glass-panel p-5">
+                    <h3 class="text-md font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
+                        <i class="fa-solid fa-crosshairs text-indigo-400"></i> Classement des Killzones SMC
+                    </h3>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-xs text-left text-slate-300">
+                            <thead class="bg-slate-800 text-slate-400 uppercase">
+                                <tr>
+                                    <th class="p-2">Killzone / Session</th>
+                                    <th class="p-2">Trades</th>
+                                    <th class="p-2">PnL (%)</th>
+                                    <th class="p-2">WinRate</th>
+                                    <th class="p-2">PF</th>
+                                    <th class="p-2">Score</th>
+                                </tr>
+                            </thead>
+                            <tbody id="table-killzones" class="divide-y divide-slate-700/50"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Indicateurs de Corrélation Globales -->
+                <div class="glass-panel p-5">
+                    <h3 class="text-md font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
+                        <i class="fa-solid fa-network-wired text-purple-400"></i> Indicateurs de Comportement & Durée
+                    </h3>
+                    <div class="space-y-4 text-xs">
+                        <div class="bg-slate-900 p-3.5 rounded-lg border border-slate-800 flex justify-between items-center">
+                            <div>
+                                <span class="font-semibold text-slate-200 block text-sm">Corrélation Durée vs Profit (%)</span>
+                                <span class="text-slate-400 text-[11px]">Impact du temps de détention (min) sur la rentabilité ($r$)</span>
+                            </div>
+                            <span id="corr-duration" class="text-base font-bold px-3 py-1 bg-slate-800 rounded text-indigo-400">--</span>
+                        </div>
+
+                        <div class="bg-slate-900 p-3.5 rounded-lg border border-slate-800 flex justify-between items-center">
+                            <div>
+                                <span class="font-semibold text-slate-200 block text-sm">Autocorrélation de Série (Lag-1)</span>
+                                <span class="text-slate-400 text-[11px]">Dépendance psychologique entre trades consécutifs</span>
+                            </div>
+                            <span id="corr-lag1" class="text-base font-bold px-3 py-1 bg-slate-800 rounded text-purple-400">--</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION DURÉES ET PREDICTIONS FUTURES -->
+            <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <!-- Performance par Durée de Rétention -->
+                <div class="glass-panel p-5">
+                    <h3 class="text-md font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
+                        <i class="fa-solid fa-stopwatch text-indigo-400"></i> Durée de Trade Optimale
+                    </h3>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-xs text-left text-slate-300">
+                            <thead class="bg-slate-800 text-slate-400 uppercase">
+                                <tr>
+                                    <th class="p-2">Style / Rétention</th>
+                                    <th class="p-2">Trades</th>
+                                    <th class="p-2">PnL (%)</th>
+                                    <th class="p-2">WinRate</th>
+                                    <th class="p-2">Espérance/Trade</th>
+                                </tr>
+                            </thead>
+                            <tbody id="table-styles-duree" class="divide-y divide-slate-700/50"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Prédiction PnL / Score Futur -->
+                <div class="glass-panel p-5">
+                    <h3 class="text-md font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
+                        <i class="fa-solid fa-crystal-ball text-purple-400"></i> Projections de Performance
+                    </h3>
+                    <div class="grid grid-cols-3 gap-3 text-center">
+                        <div class="bg-slate-900 p-3 rounded-lg border border-slate-800">
+                            <span class="text-xs text-slate-400 block font-medium">10 Prochains Trades</span>
+                            <span id="proj-10-pnl" class="text-lg font-bold mt-1 block">--</span>
+                            <span id="proj-10-score" class="text-[11px] text-indigo-400 block mt-0.5">Score: --</span>
+                        </div>
+                        <div class="bg-slate-900 p-3 rounded-lg border border-slate-800">
+                            <span class="text-xs text-slate-400 block font-medium">50 Prochains Trades</span>
+                            <span id="proj-50-pnl" class="text-lg font-bold mt-1 block">--</span>
+                            <span id="proj-50-score" class="text-[11px] text-indigo-400 block mt-0.5">Score: --</span>
+                        </div>
+                        <div class="bg-slate-900 p-3 rounded-lg border border-slate-800">
+                            <span class="text-xs text-slate-400 block font-medium">100 Prochains Trades</span>
+                            <span id="proj-100-pnl" class="text-lg font-bold mt-1 block">--</span>
+                            <span id="proj-100-score" class="text-[11px] text-indigo-400 block mt-0.5">Score: --</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <!-- LOGIQUE JAVASCRIPT INTEGRÉE -->
+    <script>
+        let chartInstance = null;
+
+        function updateActiveNav(element) {
+            document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
+            if(element) element.classList.add('active');
+        }
+
+        function switchTab(tabName, element) {
+            updateActiveNav(element);
+            const viewContainer = document.getElementById('view-container');
+            const dashboard = document.getElementById('dashboard');
+
+            if (tabName === 'dashboard') {
+                viewContainer.classList.add('hidden');
+                dashboard.classList.remove('hidden');
+            }
+        }
+
+        function loadTool(toolName, element) {
+            updateActiveNav(element);
+            const viewContainer = document.getElementById('view-container');
+            const dashboard = document.getElementById('dashboard');
+
+            dashboard.classList.add('hidden');
+            viewContainer.classList.remove('hidden');
+            viewContainer.innerHTML = `
+                <div class="glass-panel p-6 text-center text-slate-300">
+                    <i class="fa-solid fa-spinner fa-spin text-2xl text-indigo-400 mb-2"></i>
+                    <p class="text-sm">Calcul en cours pour l'outil <strong>${toolName}</strong>...</p>
+                </div>
+            `;
+
+            fetch(`/api/analytics/${toolName}`)
+              .then(response => {
+                  if (!response.ok) return response.json().then(err => { throw new Error(err.error || 'Erreur lors du calcul'); });
+                  return response.json();
+              })
+              .then(data => {
+                  renderView(toolName, data);
+              })
+              .catch(err => {
+                  viewContainer.innerHTML = `
+                    <div class="bg-red-900/40 border border-red-500 text-red-200 p-4 rounded-lg flex items-center gap-3">
+                        <i class="fa-solid fa-circle-exclamation text-xl"></i>
+                        <span>${err.message}</span>
+                    </div>
+                  `;
+              });
+        }
+
+        function renderView(toolName, data) {
+            const container = document.getElementById('view-container');
+
+            if (toolName === 'timing') {
+                let html = `
+                    <div class="glass-panel p-6 mb-6">
+                        <h2 class="text-xl font-bold text-white mb-2 flex items-center gap-2">
+                            <i class="fa-solid fa-clock text-indigo-400"></i> Analyse Temporelle & Killzones par Paire
+                        </h2>
+                        <p class="text-xs text-slate-400">Créneaux horaires optimaux, durées moyennes et pires moments observés par instrument.</p>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                `;
+
+                for (const [pair, stats] of Object.entries(data)) {
+                    html += `
+                        <div class="glass-panel p-5">
+                            <div class="flex justify-between items-center border-b border-slate-700/80 pb-3 mb-3">
+                                <h3 class="text-lg font-bold text-amber-400">${pair}</h3>
+                                <span class="text-xs bg-slate-800 text-slate-300 px-2 py-1 rounded border border-slate-700">${stats.total_trades} trades</span>
+                            </div>
+                            <div class="space-y-2.5 text-xs">
+                                <div>
+                                    <span class="text-slate-400 block">Meilleure Killzone :</span>
+                                    <strong class="text-emerald-400 text-sm font-semibold">${stats.best_killzone}</strong>
+                                </div>
+                                <div>
+                                    <span class="text-slate-400 block">Meilleurs Créneaux :</span>
+                                    <span class="text-sky-300 font-medium">${stats.best_hours.length ? stats.best_hours.join(', ') + 'h' : 'Aucun'}</span>
+                                </div>
+                                <div>
+                                    <span class="text-slate-400 block">Pires Créneaux (À éviter) :</span>
+                                    <span class="text-red-400 font-medium">${stats.worst_hours.length ? stats.worst_hours.join(', ') + 'h' : 'Aucun'}</span>
+                                </div>
+                                <div class="pt-2 border-t border-slate-800">
+                                    <span class="text-slate-400 block">Durée moyenne d'un trade gagnant :</span>
+                                    <strong class="text-slate-200">${stats.avg_duration_winning}</strong>
+                                </div>
+                                <div>
+                                    <span class="text-slate-400 block">Plage de durée optimale :</span>
+                                    <strong class="text-indigo-400">${stats.optimal_duration_range}</strong>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }
+                html += `</div>`;
+                container.innerHTML = html;
+
+            } else if (toolName === 'series') {
+                container.innerHTML = `
+                    <div class="glass-panel p-6 max-w-xl mx-auto">
+                        <h2 class="text-lg font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
+                            <i class="fa-solid fa-chart-bar text-indigo-400"></i> Analyse des Séries & Streaks
+                        </h2>
+                        <div class="space-y-3 text-sm">
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">Pertes moyennes avant gain :</span>
+                                <strong class="text-amber-400">${data.avg_losses_before_win}</strong>
+                            </div>
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">Max pertes consécutives :</span>
+                                <strong class="text-red-400">${data.max_loss_streak}</strong>
+                            </div>
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">Gains moyens avant perte :</span>
+                                <strong class="text-sky-400">${data.avg_wins_before_loss}</strong>
+                            </div>
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">Max gains consécutifs :</span>
+                                <strong class="text-emerald-400">${data.max_win_streak}</strong>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            } else if (toolName === 'montecarlo') {
+                container.innerHTML = `
+                    <div class="glass-panel p-6 max-w-xl mx-auto">
+                        <h2 class="text-lg font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
+                            <i class="fa-solid fa-dice text-purple-400"></i> Simulation Monte-Carlo (1000 tirages / 50 trades)
+                        </h2>
+                        <div class="space-y-3 text-sm">
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">Risque de Drawdown > 5% :</span>
+                                <strong class="text-red-400">${data.risk_dd_gt_5pct}%</strong>
+                            </div>
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">Drawdown Moyen Estimé :</span>
+                                <strong class="text-amber-400">-${data.expected_max_dd}%</strong>
+                            </div>
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">Pire Scénario Drawdown :</span>
+                                <strong class="text-red-500">-${data.worst_case_dd}%</strong>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            } else if (toolName === 'risksizing') {
+                container.innerHTML = `
+                    <div class="glass-panel p-6 max-w-xl mx-auto">
+                        <h2 class="text-lg font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
+                            <i class="fa-solid fa-bullseye text-emerald-400"></i> Simulation Dynamic Risk Sizing
+                        </h2>
+                        <div class="space-y-3 text-sm">
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">PnL Théorique avec 0.5% / trade :</span>
+                                <strong class="${data.pnl_at_05_pct >= 0 ? 'text-emerald-400' : 'text-red-400'}">${data.pnl_at_05_pct >= 0 ? '+' : ''}${data.pnl_at_05_pct}%</strong>
+                            </div>
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">PnL Théorique avec 1.0% / trade :</span>
+                                <strong class="${data.pnl_at_10_pct >= 0 ? 'text-emerald-400' : 'text-red-400'}">${data.pnl_at_10_pct >= 0 ? '+' : ''}${data.pnl_at_10_pct}%</strong>
+                            </div>
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">PnL Théorique avec 2.0% / trade :</span>
+                                <strong class="${data.pnl_at_20_pct >= 0 ? 'text-emerald-400' : 'text-red-400'}">${data.pnl_at_20_pct >= 0 ? '+' : ''}${data.pnl_at_20_pct}%</strong>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            } else if (toolName === 'overtrading') {
+                container.innerHTML = `
+                    <div class="glass-panel p-6 max-w-xl mx-auto">
+                        <h2 class="text-lg font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
+                            <i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Overtrading & Revenge Trading
+                        </h2>
+                        <div class="space-y-3 text-sm">
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">Trades rapprochés (&lt;15 min) :</span>
+                                <strong class="text-amber-400">${data.total_rapid_trades}</strong>
+                            </div>
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">Revenge Trades (pris post-perte) :</span>
+                                <strong class="text-red-400">${data.revenge_trades_count}</strong>
+                            </div>
+                            <div class="flex justify-between p-2.5 bg-slate-900 rounded border border-slate-800">
+                                <span class="text-slate-300">Impact PnL des Revenge Trades :</span>
+                                <strong class="${data.revenge_trades_pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}">${data.revenge_trades_pnl >= 0 ? '+' : ''}${data.revenge_trades_pnl}%</strong>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+        }
+
+        function renderChart(labels, dataPoints) {
+            const canvas = document.getElementById('profitChart');
+            if (!canvas) return;
+
+            const ctx = canvas.getContext('2d');
+
+            if (chartInstance) {
+                chartInstance.destroy();
+            }
+
+            chartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: 'Profit Cumulé (%)',
+                        data: dataPoints,
+                        borderColor: '#6366f1',
+                        backgroundColor: 'rgba(99, 102, 241, 0.1)',
+                        fill: true,
+                        tension: 0.3
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false }
+                    },
+                    scales: {
+                        x: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(255,255,255,0.05)' } },
+                        y: { ticks: { color: '#94a3b8', callback: value => `${value}%` }, grid: { color: 'rgba(255,255,255,0.05)' } }
+                    }
+                }
+            });
+        }
+
+        document.getElementById('analyze-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const token = document.getElementById('mcp-token').value.trim();
+            const accounts = document.getElementById('account-ids').value.trim();
+            const btnSubmit = document.getElementById('btn-submit');
+            const errorBox = document.getElementById('error-box');
+            const dashboard = document.getElementById('dashboard');
+            const viewContainer = document.getElementById('view-container');
+
+            errorBox.classList.add('hidden');
+            viewContainer.classList.add('hidden');
+            btnSubmit.disabled = true;
+            btnSubmit.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Analyse...`;
+
+            try {
+                const response = await fetch('/api/analyze', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token, accounts })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error || 'Erreur lors du traitement des données.');
+                }
+
+                dashboard.classList.remove('hidden');
+                renderDashboard(data);
+
+            } catch (err) {
+                document.getElementById('error-message').textContent = err.message;
+                errorBox.classList.remove('hidden');
+            } finally {
+                btnSubmit.disabled = false;
+                btnSubmit.innerHTML = `<i class="fa-solid fa-bolt"></i> Analyser`;
+            }
+        });
+
+        function renderDashboard(data) {
+            // 1. Métriques Clés
+            const pnl = data.pnl_pct_total || 0;
+            const pnlElem = document.getElementById('metric-pnl');
+            pnlElem.textContent = `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}%`;
+            pnlElem.className = `text-xl font-bold mt-1 block ${pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}`;
+
+            document.getElementById('metric-winrate').textContent = `${(data.win_rate || 0).toFixed(1)}%`;
+            document.getElementById('metric-pf').textContent = (data.profit_factor || 0).toFixed(2);
+
+            const exp = data.expectancy_pct || 0;
+            const expElem = document.getElementById('metric-expectancy');
+            expElem.textContent = `${exp >= 0 ? '+' : ''}${exp.toFixed(2)}%`;
+            expElem.className = `text-xl font-bold mt-1 block ${exp >= 0 ? 'text-emerald-400' : 'text-red-400'}`;
+
+            document.getElementById('metric-maxdd').textContent = `-${(data.max_drawdown_pct || 0).toFixed(2)}%`;
+            document.getElementById('metric-ratios').textContent = `${(data.sharpe_ratio || 0).toFixed(2)} / ${(data.sortino_ratio || 0).toFixed(2)}`;
+
+            // 2. Graphique
+            renderChart(data.chart_labels || [], data.chart_data || []);
+
+            // 3. Classements
+            const classements = data.classements || {};
+            renderTableRows('table-paires-top', classements.paires_top || [], ['paire', 'trades', 'pnl_pct', 'winrate', 'score']);
+            renderTableRows('table-paires-flop', classements.paires_flop || [], ['paire', 'trades', 'pnl_pct', 'winrate', 'score']);
+            renderTableRows('table-heures-top', classements.heures_top || [], ['heure', 'trades', 'pnl_pct', 'winrate', 'score']);
+            renderTableRows('table-heures-flop', classements.heures_flop || [], ['heure', 'trades', 'pnl_pct', 'winrate', 'score']);
+            renderTableRows('table-killzones', classements.killzones_ranking || [], ['killzone', 'trades', 'pnl_pct', 'winrate', 'profit_factor', 'score']);
+
+            // 4. Corrélation & Autocorrélation
+            const corr = data.correlations || {};
+            const durCorr = corr.duration_vs_profit_corr ?? 0;
+            const durElem = document.getElementById('corr-duration');
+            if (durElem) durElem.textContent = durCorr.toFixed(2);
+
+            const lagCorr = corr.serial_autocorrelation_lag1 ?? 0;
+            const lagElem = document.getElementById('corr-lag1');
+            if (lagElem) lagElem.textContent = lagCorr.toFixed(2);
+
+            // 5. Affichage des Durées Optimales
+            renderTableRows('table-styles-duree', data.styles_duree || [], ['style', 'trades', 'pnl_pct', 'winrate', 'expectancy']);
+
+            // 6. Affichage des Prédictions Futures
+            const pred = data.predictions || {};
+            if (pred.trades_10) {
+                document.getElementById('proj-10-pnl').textContent = `${pred.trades_10.pnl_est_pct >= 0 ? '+' : ''}${pred.trades_10.pnl_est_pct}%`;
+                document.getElementById('proj-10-score').textContent = `Score: ${pred.trades_10.score_est}`;
+            }
+            if (pred.trades_50) {
+                document.getElementById('proj-50-pnl').textContent = `${pred.trades_50.pnl_est_pct >= 0 ? '+' : ''}${pred.trades_50.pnl_est_pct}%`;
+                document.getElementById('proj-50-score').textContent = `Score: ${pred.trades_50.score_est}`;
+            }
+            if (pred.trades_100) {
+                document.getElementById('proj-100-pnl').textContent = `${pred.trades_100.pnl_est_pct >= 0 ? '+' : ''}${pred.trades_100.pnl_est_pct}%`;
+                document.getElementById('proj-100-score').textContent = `Score: ${pred.trades_100.score_est}`;
+            }
+        }
+
+        function renderTableRows(elementId, items, keys) {
+            const tbody = document.getElementById(elementId);
+            if (!tbody) return;
+            tbody.innerHTML = '';
+
+            if (!items || items.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="${keys.length}" class="p-2 text-center text-slate-500">Aucune donnée</td></tr>`;
+                return;
+            }
+
+            items.forEach(item => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-800/50 transition";
+
+                keys.forEach(k => {
+                    const td = document.createElement('td');
+                    td.className = "p-2 font-medium";
+                    let val = item[k];
+
+                    if (k === 'pnl_pct') {
+                        td.textContent = `${val >= 0 ? '+' : ''}${val.toFixed(2)}%`;
+                        td.className += val >= 0 ? ' text-emerald-400 font-bold' : ' text-red-400 font-bold';
+                    } else if (k === 'winrate') {
+                        td.textContent = `${val.toFixed(1)}%`;
+                    } else if (k === 'expectancy') {
+                        td.textContent = `${val >= 0 ? '+' : ''}${val.toFixed(2)}%`;
+                        td.className += val >= 0 ? ' text-emerald-400' : ' text-red-400';
+                    } else if (k === 'score') {
+                        td.textContent = val.toFixed(1);
+                        td.className += ' text-indigo-400 font-bold';
+                    } else {
+                        td.textContent = val;
+                    }
+
+                    tr.appendChild(td);
+                });
+
+                tbody.appendChild(tr);
+            });
+        }
+    </script>
+</body>
+</html>

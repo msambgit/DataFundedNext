@@ -2,6 +2,7 @@
 """
 Serveur Flask pour l'Analyse Avancée Multi-Comptes FundedNext.
 Classements Généraux Intelligents & Normalisés (Paires, Heures, Killzones, Jours).
+Détection Dynamique du Solde de Compte (Stellar, Free Trial, Express, etc.).
 Lancement : python app.py
 Accès Web  : http://127.0.0.1:5000
 """
@@ -18,8 +19,6 @@ import requests
 app = Flask(__name__)
 
 DEFAULT_URL = os.environ.get("FUNDEDNEXT_MCP_URL", "https://mcp.fundednext.com")
-PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
-
 LAST_ANALYZED_DF = None
 
 
@@ -48,7 +47,8 @@ def safe_float(val: Any) -> float:
         except ValueError:
             return 0.0
     if isinstance(val, dict):
-        for k in ["value", "amount", "val", "current", "balance", "total", "loss", "equity", "drawdown", "initial_balance"]:
+        for k in ["value", "amount", "val", "current", "balance", "total", "loss", "equity", "drawdown",
+                  "initial_balance"]:
             if k in val and val[k] is not None:
                 res = safe_float(val[k])
                 if res != 0.0 or val[k] in (0, 0.0, "0", "0.0"):
@@ -78,18 +78,45 @@ def deep_find_key(data: Any, target_keys: List[str]) -> Any:
     return None
 
 
+def extract_dynamic_initial_balance(account_data: Any, trades_list: List[Dict[str, Any]] = None) -> float:
+    target_keys = [
+        "initial_balance", "starting_balance", "starting_equity",
+        "initial_equity", "balance", "starting_capital", "account_size"
+    ]
+
+    found_balance = safe_float(deep_find_key(account_data, target_keys))
+    if found_balance > 0:
+        return found_balance
+
+    if trades_list and isinstance(trades_list, list) and len(trades_list) > 0:
+        for trade in trades_list:
+            if isinstance(trade, dict):
+                profit = safe_float(trade.get("profit", trade.get("close_profit")))
+                profit_pct = safe_float(trade.get("profit_pct", trade.get("profit_percentage")))
+
+                if profit != 0 and profit_pct != 0:
+                    calculated_balance = abs(profit / (profit_pct / 100.0))
+                    if calculated_balance > 0:
+                        return round(calculated_balance, 2)
+
+    fallback_keys = ["current_balance", "equity", "current_equity"]
+    fallback_balance = safe_float(deep_find_key(account_data, fallback_keys))
+    if fallback_balance > 0:
+        return fallback_balance
+
+    return 0.0
+
+
 class FundedNextMCPClient:
     def __init__(self, base_url: str, token: str, timeout: int = 90) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.session = requests.Session()
-        self.session_id: Optional[str] = None
-        self.protocol_version: Optional[str] = None
         self._rpc_id = 0
         self.session.headers.update(
             {
                 "Authorization": f"Bearer {token}",
-                "Accept": "application/json, text/event-stream",
+                "Accept": "application/json",
                 "Content-Type": "application/json",
                 "User-Agent": "check_fundednext_web/1.3",
             }
@@ -104,29 +131,27 @@ class FundedNextMCPClient:
         if params is not None:
             payload["params"] = params
 
-        headers = {}
-        if self.protocol_version:
-            headers["Mcp-Protocol-Version"] = self.protocol_version
-        if self.session_id:
-            headers["Mcp-Session-Id"] = self.session_id
+        try:
+            response = self.session.post(self.base_url, json=payload, timeout=self.timeout)
+        except requests.RequestException as e:
+            raise Exception(f"Erreur de connexion réseau au serveur MCP: {str(e)}")
 
-        response = self.session.post(self.base_url, headers=headers, data=json.dumps(payload), timeout=self.timeout)
-        if not self.session_id and response.headers.get("Mcp-Session-Id"):
-            self.session_id = response.headers["Mcp-Session-Id"]
+        # Interception explicite de l'erreur 401 / Token invalide
+        if response.status_code == 401:
+            raise Exception("Token MCP invalide, expiré ou révoqué par FundedNext. Veuillez renouveler votre token.")
 
-        data = response.json() if "application/json" in response.headers.get("Content-Type", "") else json.loads(response.text)
+        if response.status_code != 200:
+            raise Exception(f"Erreur HTTP {response.status_code}: {response.text}")
+
+        data = response.json()
+        if isinstance(data, dict) and "error" in data:
+            err_msg = data["error"].get("message", str(data["error"])) if isinstance(data["error"], dict) else str(
+                data["error"])
+            raise Exception(f"Erreur RPC ({data['error'].get('code', 'Inconnu')}): {err_msg}")
+
         if isinstance(data, dict) and "result" in data:
             return data["result"]
         return data
-
-    def initialize(self) -> Dict[str, Any]:
-        result = self.rpc("initialize", {
-            "protocolVersion": PROTOCOL_VERSIONS[0],
-            "capabilities": {},
-            "clientInfo": {"name": "check_fundednext_web", "version": "1.3.0"},
-        })
-        self.protocol_version = result.get("protocolVersion", PROTOCOL_VERSIONS[0])
-        return result
 
     def list_tools(self) -> List[Dict[str, Any]]:
         result = self.rpc("tools/list", {})
@@ -157,49 +182,99 @@ def convert_series_to_dakar_datetime(series: pd.Series) -> pd.Series:
         try:
             num = float(val)
             if num > 1e11:
-                return pd.to_datetime(num, unit="ms", utc=True)
+                return pd.to_datetime(num, unit="ms")
             elif num > 1e8:
-                return pd.to_datetime(num, unit="s", utc=True)
+                return pd.to_datetime(num, unit="s")
         except (ValueError, TypeError):
             pass
         val_str = str(val).replace(".", "-").strip()
         try:
-            return pd.to_datetime(val_str, utc=True)
+            return pd.to_datetime(val_str)
         except Exception:
             return pd.NaT
 
     parsed = series.apply(parse_single_datetime)
 
-    def localize_to_dakar(dt: Any) -> Any:
+    def adjust_server_time_to_dakar(dt: Any) -> Any:
         if pd.isna(dt):
             return pd.NaT
         if dt.tz is None:
-            dt = dt.tz_localize("+00:00")
-        else:
-            dt = dt.tz_convert("+00:00")
+            dt = dt.tz_localize("Europe/Athens", ambiguous="NaT", nonexistent="shift_forward")
         return dt.tz_convert("Africa/Dakar")
 
-    return parsed.apply(localize_to_dakar)
+    return parsed.apply(adjust_server_time_to_dakar)
 
 
-def fetch_all_paginated_trades(client: FundedNextMCPClient, tool_name: str, account_id: str) -> List[Dict[str, Any]]:
+def extract_trades_and_pagination(parsed_json: Any) -> tuple[List[Dict[str, Any]], int]:
+    trades_list = []
+    last_page = 1
+
+    if not isinstance(parsed_json, dict):
+        if isinstance(parsed_json, list):
+            return parsed_json, 1
+        return [], 1
+
+    def search_trades(obj):
+        nonlocal trades_list
+        if isinstance(obj, list) and obj and isinstance(obj[0], dict):
+            if any(k in obj[0] for k in ["ticket", "symbol", "profit", "close_profit", "type", "open_price", "pnl"]):
+                trades_list = obj
+                return True
+        elif isinstance(obj, dict):
+            for k, v in obj.items():
+                if search_trades(v):
+                    return True
+        return False
+
+    search_trades(parsed_json)
+
+    def search_last_page(obj):
+        nonlocal last_page
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k in ["last_page", "total_pages", "page_count"] and isinstance(v, (int, float, str)):
+                    try:
+                        last_page = int(v)
+                        return True
+                    except ValueError:
+                        pass
+                if search_last_page(v):
+                    return True
+        return False
+
+    search_last_page(parsed_json)
+
+    return trades_list, max(1, last_page)
+
+
+def fetch_all_paginated_trades(client: FundedNextMCPClient, tool_name: str, account_id: Any) -> List[Dict[str, Any]]:
     all_trades: List[Dict[str, Any]] = []
     page = 1
     last_page = 1
 
-    while page <= last_page:
-        res = client.call_tool(tool_name, {"account_id": str(account_id), "page": page, "per_page": 50})
-        parsed = parse_payload_data(res)
+    try:
+        clean_account_id = int(account_id) if str(account_id).isdigit() else account_id
+    except ValueError:
+        clean_account_id = account_id
 
-        if isinstance(parsed, dict):
-            batch = parsed.get("data", [])
-            if isinstance(batch, list):
-                all_trades.extend(batch)
-            if "last_page" in parsed:
-                last_page = int(parsed["last_page"])
-        elif isinstance(parsed, list):
-            all_trades.extend(parsed)
+    while page <= last_page:
+        payload = {
+            "account_id": clean_account_id,
+            "page": page,
+            "per_page": 50
+        }
+
+        try:
+            res = client.call_tool(tool_name, payload)
+            parsed = parse_payload_data(res)
+            batch, detected_last_page = extract_trades_and_pagination(parsed)
+        except Exception as e:
+            print(f"[ERROR MCP Tool Call] {tool_name}: {e}")
             break
+
+        if batch:
+            all_trades.extend(batch)
+            last_page = max(last_page, detected_last_page)
         else:
             break
 
@@ -207,6 +282,7 @@ def fetch_all_paginated_trades(client: FundedNextMCPClient, tool_name: str, acco
         if page > 50:
             break
 
+    print(f"[DEBUG Engine] Compte {account_id} | Total trades extraits : {len(all_trades)}")
     return all_trades
 
 
@@ -251,7 +327,6 @@ def calculate_smc_score(pnl_pct_list: List[float], win_rate: float, profit_facto
 
 
 def calculer_ratios_financiers(df: pd.DataFrame) -> Dict[str, float]:
-    """Calcule le Ratio de Sharpe et de Sortino basés sur la distribution des % de PnL."""
     if df.empty or len(df) < 2:
         return {"sharpe": 0.0, "sortino": 0.0}
 
@@ -346,7 +421,7 @@ def analyser_durees_et_correlations(df: pd.DataFrame) -> Dict[str, Any]:
         exp = pnl_tot / n_trades if n_trades > 0 else 0.0
 
         styles_summary.append({
-            "style": style_name,
+            "style": str(style_name),
             "trades": n_trades,
             "pnl_pct": round(pnl_tot, 2),
             "winrate": round(wr, 1),
@@ -444,45 +519,79 @@ def api_analyze():
     client = FundedNextMCPClient(base_url=DEFAULT_URL, token=token)
 
     try:
-        client.initialize()
         tools = client.list_tools()
         tool_map = {t.get("name"): t for t in tools if isinstance(t, dict)}
+
+        # Détection de l'outil de récupération de l'historique des trades
+        trades_tool = next(
+            (n for n in ["get_trading_history", "get_closed_trades", "get_trades", "list_trades"] if n in tool_map),
+            None
+        )
 
         all_trades_list = []
 
         for target_login in accounts:
-            resolved = client.call_tool("resolve_account",
-                                        {"login": int(target_login) if target_login.isdigit() else target_login})
-            account_id = deep_find_key(parse_payload_data(resolved), ["account_id", "id"]) or target_login
+            target_login_str = str(target_login)
+            internal_id = None
 
-            initial_balance = 100000.0
-            if "get_account_overview" in tool_map:
-                overview = client.call_tool("get_account_overview", {"account_id": str(account_id)})
-                parsed_overview = parse_payload_data(overview)
-                initial_balance = safe_float(
-                    deep_find_key(parsed_overview, ["initial_balance", "starting_balance", "balance"])) or 100000.0
+            # Résolution de l'ID interne via l'outil MCP canonique resolve_account
+            if "resolve_account" in tool_map and target_login_str.isdigit():
+                try:
+                    res_resolve = client.call_tool("resolve_account", {"login": int(target_login_str)})
+                    parsed_res = parse_payload_data(res_resolve)
+                    if isinstance(parsed_res, dict):
+                        internal_id = parsed_res.get("account_id") or parsed_res.get("id")
+                    elif isinstance(parsed_res, (int, str)):
+                        internal_id = str(parsed_res)
+                except Exception as e:
+                    print(f"[DEBUG Resolve Account] Exception pour {target_login_str}: {e}")
 
-            trades_tool = next((n for n in ["get_closed_trades", "get_trades", "get_trading_history"] if n in tool_map),
-                               None)
+            # Fallback sur le login direct si resolution non trouvée
+            if not internal_id:
+                internal_id = target_login_str
+
+            acc_trades = []
             if trades_tool:
-                acc_trades = fetch_all_paginated_trades(client, trades_tool, str(account_id))
-                for t in acc_trades:
-                    if isinstance(t, dict):
-                        profit_usd = safe_float(t.get("profit", t.get("close_profit", 0.0)))
-                        commission = safe_float(t.get("commission", 0.0))
-                        swap = safe_float(t.get("swap", 0.0))
-                        net_profit_usd = profit_usd + commission + swap
-                        profit_pct = (net_profit_usd / initial_balance) * 100.0 if initial_balance > 0 else 0.0
+                acc_trades = fetch_all_paginated_trades(client, trades_tool, internal_id)
 
-                        t["account_login"] = str(target_login)
-                        t["initial_account_balance"] = initial_balance
-                        t["net_profit_usd"] = round(net_profit_usd, 2)
-                        t["profit_pct"] = round(profit_pct, 4)
+            if not acc_trades:
+                print(f"[INFO] Compte {target_login} ignoré (0 trade extrait ou identifiant inaccessible).")
+                continue
 
-                        all_trades_list.append(t)
+            # Extraction du solde initial
+            initial_balance = 0.0
+            parsed_overview = None
+
+            if "get_account_overview" in tool_map:
+                try:
+                    overview = client.call_tool("get_account_overview", {"account_id": internal_id})
+                    parsed_overview = parse_payload_data(overview)
+                    initial_balance = extract_dynamic_initial_balance(parsed_overview, acc_trades)
+                except Exception as e:
+                    print(f"[DEBUG Overview] Erreur pour {internal_id}: {e}")
+
+            if initial_balance == 0.0:
+                initial_balance = extract_dynamic_initial_balance(parsed_overview or {}, acc_trades)
+
+            print(f"[DEBUG Dynamic] Compte Login: {target_login} | ID Interne: {internal_id} | Solde Initial: {initial_balance} $")
+
+            for t in acc_trades:
+                if isinstance(t, dict):
+                    profit_usd = safe_float(t.get("profit", t.get("close_profit", t.get("pnl", 0.0))))
+                    commission = safe_float(t.get("commission", 0.0))
+                    swap = safe_float(t.get("swap", 0.0))
+                    net_profit_usd = profit_usd + commission + swap
+                    profit_pct = (net_profit_usd / initial_balance * 100.0) if initial_balance > 0 else 0.0
+
+                    t["account_login"] = target_login_str
+                    t["initial_account_balance"] = initial_balance
+                    t["net_profit_usd"] = round(net_profit_usd, 2)
+                    t["profit_pct"] = round(profit_pct, 4)
+
+                    all_trades_list.append(t)
 
         if not all_trades_list:
-            return jsonify({"error": "Aucun trade trouvé."}), 404
+            return jsonify({"error": "Aucun trade trouvé pour les comptes spécifiés."}), 404
 
         df = pd.DataFrame(all_trades_list)
 
@@ -506,7 +615,6 @@ def api_analyze():
 
         LAST_ANALYZED_DF = df.copy()
 
-        # METRIQUES GLOBALES
         n_trades = len(df)
         wins = df[df["profit_pct"] > 0]
         losses = df[df["profit_pct"] < 0]
@@ -582,15 +690,12 @@ def export_csv():
     )
 
 
-# ==============================================================================
-# ROUTES DYNAMIQUES DU MENU LATÉRAL (SIDEBAR)
-# ==============================================================================
-
 @app.route("/api/analytics/<tool_name>", methods=["GET"])
 def api_analytics_tool(tool_name):
     global LAST_ANALYZED_DF
     if LAST_ANALYZED_DF is None or LAST_ANALYZED_DF.empty:
-        return jsonify({"error": "Veuillez d'abord exécuter une analyse de vos comptes dans le menu 'Vue Globale'."}), 400
+        return jsonify(
+            {"error": "Veuillez d'abord exécuter une analyse de vos comptes dans le menu 'Vue Globale'."}), 400
 
     df = LAST_ANALYZED_DF.copy()
 
@@ -678,9 +783,7 @@ def api_analytics_tool(tool_name):
             "revenge_trades_pnl": round(float(revenge_pnl), 2)
         }))
 
-
     elif tool_name == "timing":
-
         sym_col = next((c for c in ["symbol", "pair"] if c in df.columns), None)
 
         if not sym_col:
@@ -691,68 +794,45 @@ def api_analytics_tool(tool_name):
         results_by_pair = {}
 
         for pair, pair_df in df.groupby(sym_col):
-
             if pair_df.empty:
                 continue
 
             winning_trades = pair_df[pair_df["profit_pct"] > 0]
-
             hourly_pnl = pair_df.groupby("open_hour")["profit_pct"].sum()
 
             best_hours = hourly_pnl[hourly_pnl > 0].sort_values(ascending=False).index.tolist()
-
             worst_hours = hourly_pnl[hourly_pnl < 0].sort_values().index.tolist()
 
             kz_pnl = pair_df.groupby("killzone")["profit_pct"].sum()
-
             best_killzone = kz_pnl.idxmax() if not kz_pnl.empty else "N/A"
-
-            # Calculs des durées en minutes
 
             avg_win_duration_min = float(winning_trades["duration_min"].mean()) if not winning_trades.empty else 0.0
 
             if not winning_trades.empty:
-
                 top_wins = winning_trades.sort_values(by="profit_pct", ascending=False).head(
                     max(1, len(winning_trades) // 4))
-
                 optimal_median = float(top_wins["duration_min"].median())
-
                 opt_min = optimal_median * 0.8
-
                 opt_max = optimal_median * 1.2
-
                 optimal_range_str = format_duration_range(opt_min, opt_max)
-
             else:
-
                 optimal_range_str = "N/A"
 
             results_by_pair[str(pair)] = {
-
                 "total_trades": int(len(pair_df)),
-
                 "best_killzone": str(best_killzone),
-
                 "best_hours": [int(h) for h in best_hours[:3]],
-
                 "worst_hours": [int(h) for h in worst_hours[:3]],
-
-                # Durées converties en texte (Jours / Heures / Minutes)
-
                 "avg_duration_winning": format_duration(avg_win_duration_min),
-
                 "optimal_duration_range": optimal_range_str
-
             }
 
         return jsonify(sanitize_for_json(results_by_pair))
 
     return jsonify({"error": f"Outil '{tool_name}' non reconnu."}), 400
 
+
 def format_duration(total_minutes):
-    """Convertit un nombre de minutes en une chaîne lisible (Jours, Heures, Minutes)."""
-    # Vérification des valeurs nulles, négatives ou NaN (math.isnan)
     if total_minutes is None or pd.isna(total_minutes) or total_minutes <= 0:
         return '0 min'
 
@@ -781,10 +861,132 @@ def format_duration(total_minutes):
 
 
 def format_duration_range(min_minutes, max_minutes):
-    """Formate une plage de durée en format lisible."""
     if pd.isna(min_minutes) or pd.isna(max_minutes):
         return "N/A"
     return f'{format_duration(min_minutes)} - {format_duration(max_minutes)}'
+
+
+
+def get_fundednext_tolerance(symbol: str, open_price: float) -> float:
+    """
+    Retourne la tolérance dynamique sur le prix ajustée aux symboles FundedNext.
+    """
+    sym = str(symbol).upper().strip()
+
+    # 1. OR (XAUUSD)
+    if "XAU" in sym or "GOLD" in sym:
+        return 0.50  # $0.50 sur l'or
+
+    # 2. ARGENT (XAGUSD)
+    elif "XAG" in sym or "SILVER" in sym:
+        return 0.05  # $0.05 sur l'argent
+
+    # 3. INDICE NASDAQ 100 (NAS100 / US100 / NDX)
+    elif any(idx in sym for idx in ["NAS", "US100", "NDX", "USTECH"]):
+        return 4.0  # 4 points d'indice
+
+    # 4. PÉTROLE WTI (USOIL / WTI / CRUDE)
+    elif any(oil in sym for oil in ["USOIL", "WTI", "CRUDE", "OIL"]):
+        return 0.08  # $0.08 sur le baril
+
+    # 5. FOREX JPY (ex: USDJPY, EURJPY)
+    elif "JPY" in sym:
+        return 0.03  # 3 pips JPY
+
+    # 6. FOREX STANDARD (ex: EURUSD, GBPUSD)
+    else:
+        return 0.0002  # 2 pips Forex
+
+
+def analyze_be_positions_dynamic(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Détecte l'état du Break-Even avec une tolérance dynamique par actif.
+    """
+    if df is None or df.empty:
+        return df
+
+    df = df.copy()
+
+    # Nettoyage préalable du symbole à l'échelle globale du DataFrame (1 seule fois)
+    df['clean_symbol'] = (
+        df['symbol']
+        .astype(str)
+        .str.upper()
+        .str.extract(r'([A-Z0-9]+)')[0]
+        .fillna(df['symbol'])
+    )
+
+    def apply_be_logic(row):
+        clean_sym = row.get("clean_symbol", "EURUSD")
+        open_price = safe_float(row.get("open_price", row.get("open_p", row.get("price", 0))))
+        close_price = safe_float(row.get("close_price", row.get("close_p", 0)))
+        sl = safe_float(row.get("sl", row.get("stop_loss", row.get("stoploss", 0))))
+        trade_type = str(row.get("type", "")).upper()
+        profit = safe_float(row.get("profit", 0.0))
+
+        if open_price == 0:
+            return "NON_BE"
+
+        # Calcul de la tolérance dynamique basée sur le symbole nettoyé
+        tolerance = get_fundednext_tolerance(clean_sym, open_price)
+
+        # 1. Vérification si la sortie s'est faite au niveau de l'Open Price (+/- tolérance)
+        is_exit_at_be = abs(close_price - open_price) <= tolerance
+
+        # 2. Vérification si le SL était positionné à BE ou mieux (Sécurisé)
+        if "BUY" in trade_type:
+            sl_is_secured = (sl >= (open_price - tolerance)) if sl > 0 else False
+        elif "SELL" in trade_type:
+            sl_is_secured = (sl <= (open_price + tolerance)) if sl > 0 else False
+        else:
+            sl_is_secured = False
+
+        # 3. Catégorisation
+        if is_exit_at_be:
+            return "EXIT_AT_BE"
+        elif profit > 0 and sl_is_secured:
+            return "WIN_WITH_BE_SET"
+        elif profit > 0 and not sl_is_secured:
+            return "WIN_WITHOUT_BE"
+        else:
+            return "LOSS"
+
+    df["be_status"] = df.apply(apply_be_logic, axis=1)
+    return df
+
+@app.route("/api/analytics/break_even_stats", methods=["GET"])
+def get_be_stats():
+    global LAST_ANALYZED_DF
+    if LAST_ANALYZED_DF is None or LAST_ANALYZED_DF.empty:
+        return jsonify({"error": "Aucune donnée disponible."}), 400
+
+    # Application du script de tolérance dynamique
+    df_analyzed = analyze_be_positions_dynamic(LAST_ANALYZED_DF)
+
+    # Compte par catégorie
+    counts = df_analyzed["be_status"].value_counts().to_dict()
+
+    # Calcul des sous-statistiques
+    total_trades = len(df_analyzed)
+    exit_at_be = counts.get("EXIT_AT_BE", 0)
+    win_with_be = counts.get("WIN_WITH_BE_SET", 0)
+    win_without_be = counts.get("WIN_WITHOUT_BE", 0)
+    losses = counts.get("LOSS", 0)
+
+    # Winrate effectif (trades clôturés en gain)
+    total_wins = win_with_be + win_without_be
+    winrate_secured = round((win_with_be / total_wins * 100), 1) if total_wins > 0 else 0
+
+    return jsonify({
+        "total_trades": total_trades,
+        "metrics": {
+            "exit_at_be": exit_at_be,
+            "win_with_be": win_with_be,
+            "win_without_be": win_without_be,
+            "losses": losses,
+            "winrate_secured_pct": winrate_secured
+        }
+    })
 
 if __name__ == "__main__":
     print("🚀 Serveur Flask démarré sur http://127.0.0.1:5000")

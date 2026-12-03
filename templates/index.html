@@ -27,6 +27,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <!-- FontAwesome Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
     <style>
         body { font-family: 'Inter', system-ui, -apple-system, sans-serif; background-color: #0B0F19; color: #F8FAFC; margin: 0; display: flex; }
         .glass-panel { background: #1E293B; border: 1px solid #334155; border-radius: 0.75rem; }
@@ -42,7 +43,7 @@
             --card-bg: #1e293b;
         }
 
-        /* Sidebar Latérale FundedNext */
+        /* Sidebar Latérale */
         .sidebar {
             width: 260px;
             height: 100vh;
@@ -58,6 +59,11 @@
             left: 0;
             z-index: 50;
             overflow-y: auto;
+            transition: transform 0.3s ease-in-out;
+        }
+
+        .sidebar.collapsed {
+            transform: translateX(-100%);
         }
 
         .sidebar-title {
@@ -99,13 +105,25 @@
             padding: 25px;
             width: calc(100% - 260px);
             min-height: 100vh;
+            transition: margin-left 0.3s ease-in-out, width 0.3s ease-in-out;
+        }
+
+        .main-content.expanded {
+            margin-left: 0;
+            width: 100%;
+        }
+
+        .stat-badge {
+            background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+            border: 1px solid #334155;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
         }
     </style>
 </head>
 <body class="custom-scrollbar">
 
-    <!-- BARRE DE MENU LATÉRALE (STYLE FUNDEDNEXT) -->
-    <aside class="sidebar custom-scrollbar">
+    <!-- BARRE DE MENU LATÉRALE -->
+    <aside id="sidebar" class="sidebar custom-scrollbar">
         <div class="flex items-center gap-2 px-2 py-3 text-sky-400 font-extrabold text-lg border-b border-slate-800/80 mb-2">
             <i class="fa-solid fa-chart-line text-indigo-500"></i>
             <span>ANALYTICS SMC</span>
@@ -138,10 +156,34 @@
     </aside>
 
     <!-- CONTENU PRINCIPAL -->
-    <div class="main-content">
+    <div id="main-content" class="main-content">
 
-        <!-- HEADER & CONFIGURATION -->
-        <header class="max-w-7xl mx-auto mb-8">
+        <!-- EN-TÊTE PRINCIPAL -->
+        <header class="flex items-center justify-between mb-6 pb-4 border-b border-slate-700">
+            <div class="flex items-center gap-4">
+                <button id="toggle-sidebar-btn" onclick="toggleSidebar()" class="p-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition-colors">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path>
+                    </svg>
+                </button>
+                <h1 class="text-2xl font-bold text-white">Dashboard Trading</h1>
+            </div>
+
+            <div class="stat-badge px-5 py-2.5 rounded-xl flex items-center gap-3">
+                <div class="p-2 bg-blue-500/10 text-blue-400 rounded-lg">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
+                    </svg>
+                </div>
+                <div>
+                    <p class="text-xs uppercase tracking-wider font-semibold text-slate-400">Total Trades</p>
+                    <p id="total-trades-count" class="text-xl font-extrabold text-blue-400">0</p>
+                </div>
+            </div>
+        </header>
+
+        <!-- CONFIGURATION ET FORMULAIRE -->
+        <section class="max-w-7xl mx-auto mb-8">
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
                 <div>
                     <h1 class="text-2xl md:text-3xl font-bold text-white flex items-center gap-3">
@@ -164,7 +206,7 @@
                     </div>
                     <div class="md:col-span-5">
                         <label class="block text-xs font-semibold text-slate-300 uppercase mb-2">Numéros de Comptes (séparés par un espace)</label>
-                        <input type="text" id="account-ids" required placeholder="ex: 123456 789012 345678"
+                        <input type="text" id="account-ids" placeholder="ex: 123456 789012 345678"
                                class="w-full bg-slate-900 border border-slate-700 focus:border-indigo-500 rounded-lg px-4 py-2 text-sm text-white focus:outline-none transition">
                     </div>
                     <div class="md:col-span-2">
@@ -175,7 +217,7 @@
                     </div>
                 </form>
             </div>
-        </header>
+        </section>
 
         <!-- ZONE D'ERREUR -->
         <div id="error-box" class="max-w-7xl mx-auto mb-6 hidden">
@@ -324,9 +366,99 @@
                 </div>
             </section>
 
+            <!-- CLASSEMENT DES JOURS DE LA SEMAINE -->
+            <section class="glass-panel p-5">
+                <h3 class="text-md font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
+                    <i class="fa-solid fa-calendar-days text-emerald-400"></i> Performance par Jour de la Semaine
+                </h3>
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div>
+                        <span class="text-xs font-semibold text-emerald-400 uppercase tracking-wider block mb-2">🟢 Jours les plus rentables</span>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-xs text-left text-slate-300">
+                                <thead class="bg-slate-800 text-slate-400 uppercase">
+                                    <tr>
+                                        <th class="p-2">Jour</th>
+                                        <th class="p-2">Trades</th>
+                                        <th class="p-2">PnL (%)</th>
+                                        <th class="p-2">WinRate</th>
+                                        <th class="p-2">Score</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="table-jours-top" class="divide-y divide-slate-700/50"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div>
+                        <span class="text-xs font-semibold text-red-400 uppercase tracking-wider block mb-2">⚠️ Jours les moins rentables</span>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-xs text-left text-slate-300">
+                                <thead class="bg-slate-800 text-slate-400 uppercase">
+                                    <tr>
+                                        <th class="p-2">Jour</th>
+                                        <th class="p-2">Trades</th>
+                                        <th class="p-2">PnL (%)</th>
+                                        <th class="p-2">WinRate</th>
+                                        <th class="p-2">Score</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="table-jours-flop" class="divide-y divide-slate-700/50"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION ANALYSE BREAK-EVEN ET GESTION DU RISQUE (DÉPLACÉE ICI) -->
+            <section class="bg-gray-800 rounded-xl p-6 text-white shadow-lg border border-gray-700 my-6">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="text-xl font-bold flex items-center gap-2">
+                        <svg class="w-6 h-6 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
+                        </svg>
+                        Gestion du Risque & Break-Even (SMC)
+                    </h3>
+                    <span class="text-xs bg-gray-700 px-3 py-1 rounded-full text-gray-300">Tolérance Dynamique</span>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+                    <!-- Métrique 1: Sorties à BE -->
+                    <div class="bg-gray-900/60 p-4 rounded-lg border-l-4 border-yellow-500">
+                        <p class="text-xs text-gray-400 font-medium">Trades Sortis à BE</p>
+                        <p id="be-exit-count" class="text-2xl font-bold text-yellow-400">--</p>
+                        <p class="text-xs text-gray-500 mt-1">PnL ~ 0% (SL touché à l'Open)</p>
+                    </div>
+
+                    <!-- Métrique 2: Wins Sécurisés -->
+                    <div class="bg-gray-900/60 p-4 rounded-lg border-l-4 border-green-500">
+                        <p class="text-xs text-gray-400 font-medium">Wins Sécurisés à BE</p>
+                        <p id="be-win-secured" class="text-2xl font-bold text-green-400">--</p>
+                        <p id="be-secured-pct" class="text-xs text-green-500/80 mt-1">--% des trades gagnants</p>
+                    </div>
+
+                    <!-- Métrique 3: Wins Non Sécurisés -->
+                    <div class="bg-gray-900/60 p-4 rounded-lg border-l-4 border-blue-500">
+                        <p class="text-xs text-gray-400 font-medium">Wins Non Sécurisés</p>
+                        <p id="be-win-unsecured" class="text-2xl font-bold text-blue-400">--</p>
+                        <p class="text-xs text-gray-500 mt-1">SL d'origine conservé</p>
+                    </div>
+
+                    <!-- Métrique 4: Pertes (Losses) -->
+                    <div class="bg-gray-900/60 p-4 rounded-lg border-l-4 border-red-500">
+                        <p class="text-xs text-gray-400 font-medium">Pertes Tolérées</p>
+                        <p id="be-losses" class="text-2xl font-bold text-red-400">--</p>
+                        <p class="text-xs text-gray-500 mt-1">SL initial touché</p>
+                    </div>
+                </div>
+
+                <!-- Graphique Doughnut/Pie -->
+                <div class="w-full h-48 flex justify-center">
+                    <canvas id="beBreakdownChart"></canvas>
+                </div>
+            </section>
+
             <!-- CLASSEMENT SESSIONS SMC & CORRÉLATIONS -->
             <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <!-- Killzones SMC -->
                 <div class="glass-panel p-5">
                     <h3 class="text-md font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
                         <i class="fa-solid fa-crosshairs text-indigo-400"></i> Classement des Killzones SMC
@@ -348,7 +480,6 @@
                     </div>
                 </div>
 
-                <!-- Indicateurs de Corrélation Globales -->
                 <div class="glass-panel p-5">
                     <h3 class="text-md font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
                         <i class="fa-solid fa-network-wired text-purple-400"></i> Indicateurs de Comportement & Durée
@@ -375,7 +506,6 @@
 
             <!-- SECTION DURÉES ET PREDICTIONS FUTURES -->
             <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <!-- Performance par Durée de Rétention -->
                 <div class="glass-panel p-5">
                     <h3 class="text-md font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
                         <i class="fa-solid fa-stopwatch text-indigo-400"></i> Durée de Trade Optimale
@@ -396,7 +526,6 @@
                     </div>
                 </div>
 
-                <!-- Prédiction PnL / Score Futur -->
                 <div class="glass-panel p-5">
                     <h3 class="text-md font-bold text-white mb-4 flex items-center gap-2 border-b border-slate-700 pb-3">
                         <i class="fa-solid fa-crystal-ball text-purple-400"></i> Projections de Performance
@@ -424,13 +553,14 @@
         </main>
     </div>
 
-    <!-- LOGIQUE JAVASCRIPT INTEGRÉE -->
+    <!-- LOGIQUE JAVASCRIPT COMPLÈTE & INTÉGRÉE -->
     <script>
         let chartInstance = null;
+        let beChartInstance = null;
 
         function updateActiveNav(element) {
             document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
-            if(element) element.classList.add('active');
+            if (element) element.classList.add('active');
         }
 
         function switchTab(tabName, element) {
@@ -442,6 +572,24 @@
                 viewContainer.classList.add('hidden');
                 dashboard.classList.remove('hidden');
             }
+        }
+
+        function toggleSidebar() {
+            const sidebar = document.getElementById('sidebar');
+            const mainContent = document.getElementById('main-content');
+
+            sidebar.classList.toggle('collapsed');
+            if (mainContent) {
+                mainContent.classList.toggle('expanded');
+            }
+        }
+
+        function updateTradesCount(data) {
+            const countElement = document.getElementById('total-trades-count');
+            if (!countElement) return;
+
+            const total = data.total_trades || (data.trades ? data.trades.length : 0);
+            countElement.textContent = total.toLocaleString();
         }
 
         function loadTool(toolName, element) {
@@ -504,11 +652,11 @@
                                 </div>
                                 <div>
                                     <span class="text-slate-400 block">Meilleurs Créneaux :</span>
-                                    <span class="text-sky-300 font-medium">${stats.best_hours.length ? stats.best_hours.join(', ') + 'h' : 'Aucun'}</span>
+                                    <span class="text-sky-300 font-medium">${stats.best_hours && stats.best_hours.length ? stats.best_hours.join(', ') + 'h' : 'Aucun'}</span>
                                 </div>
                                 <div>
                                     <span class="text-slate-400 block">Pires Créneaux (À éviter) :</span>
-                                    <span class="text-red-400 font-medium">${stats.worst_hours.length ? stats.worst_hours.join(', ') + 'h' : 'Aucun'}</span>
+                                    <span class="text-red-400 font-medium">${stats.worst_hours && stats.worst_hours.length ? stats.worst_hours.join(', ') + 'h' : 'Aucun'}</span>
                                 </div>
                                 <div class="pt-2 border-t border-slate-800">
                                     <span class="text-slate-400 block">Durée moyenne d'un trade gagnant :</span>
@@ -657,6 +805,41 @@
             });
         }
 
+        function renderBreakEvenChart(beExits, winSecured, winUnsecured, losses) {
+            const canvas = document.getElementById('beBreakdownChart');
+            if (!canvas) return;
+
+            const ctx = canvas.getContext('2d');
+
+            if (beChartInstance) {
+                beChartInstance.destroy();
+            }
+
+            beChartInstance = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: ['Sorties BE', 'Wins Sécurisés', 'Wins Non Sécurisés', 'Pertes Tolérées'],
+                    datasets: [{
+                        data: [beExits, winSecured, winUnsecured, losses],
+                        backgroundColor: ['#EAB308', '#22C55E', '#3B82F6', '#EF4444'],
+                        borderWidth: 2,
+                        borderColor: '#1F2937'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            position: 'bottom',
+                            labels: { color: '#9CA3AF', font: { size: 11 } }
+                        }
+                    },
+                    cutout: '65%'
+                }
+            });
+        }
+
         document.getElementById('analyze-form').addEventListener('submit', async (e) => {
             e.preventDefault();
 
@@ -715,10 +898,46 @@
             document.getElementById('metric-maxdd').textContent = `-${(data.max_drawdown_pct || 0).toFixed(2)}%`;
             document.getElementById('metric-ratios').textContent = `${(data.sharpe_ratio || 0).toFixed(2)} / ${(data.sortino_ratio || 0).toFixed(2)}`;
 
-            // 2. Graphique
+            updateTradesCount(data);
+
+            // 2. Mettre à jour l'Analyse Break-Even (avec fallback dynamique si l'objet est vide)
+            let beExits = 0, winSecured = 0, winUnsecured = 0, losses = 0, securedPct = 0;
+
+            if (data.break_even_analysis && Object.keys(data.break_even_analysis).length > 0) {
+                beExits = data.break_even_analysis.exit_count || 0;
+                winSecured = data.break_even_analysis.win_secured || 0;
+                winUnsecured = data.break_even_analysis.win_unsecured || 0;
+                losses = data.break_even_analysis.losses || 0;
+                securedPct = data.break_even_analysis.secured_pct || 0;
+            } else if (Array.isArray(data.trades) && data.trades.length > 0) {
+                // Calcule à partir du tableau trades si non pré-calculé côté API
+                data.trades.forEach(t => {
+                    const pnlVal = t.pnl || t.pnl_pct || 0;
+                    if (Math.abs(pnlVal) < 0.05) {
+                        beExits++;
+                    } else if (pnlVal > 0) {
+                        if (t.is_be_secured || t.be_secured) winSecured++;
+                        else winUnsecured++;
+                    } else {
+                        losses++;
+                    }
+                });
+                const totalWins = winSecured + winUnsecured;
+                securedPct = totalWins > 0 ? (winSecured / totalWins) * 100 : 0;
+            }
+
+            document.getElementById('be-exit-count').textContent = beExits;
+            document.getElementById('be-win-secured').textContent = winSecured;
+            document.getElementById('be-secured-pct').textContent = `${securedPct.toFixed(1)}% des trades gagnants`;
+            document.getElementById('be-win-unsecured').textContent = winUnsecured;
+            document.getElementById('be-losses').textContent = losses;
+
+            renderBreakEvenChart(beExits, winSecured, winUnsecured, losses);
+
+            // 3. Graphique Cumulé
             renderChart(data.chart_labels || [], data.chart_data || []);
 
-            // 3. Classements
+            // 4. Classements
             const classements = data.classements || {};
             renderTableRows('table-paires-top', classements.paires_top || [], ['paire', 'trades', 'pnl_pct', 'winrate', 'score']);
             renderTableRows('table-paires-flop', classements.paires_flop || [], ['paire', 'trades', 'pnl_pct', 'winrate', 'score']);
@@ -726,7 +945,7 @@
             renderTableRows('table-heures-flop', classements.heures_flop || [], ['heure', 'trades', 'pnl_pct', 'winrate', 'score']);
             renderTableRows('table-killzones', classements.killzones_ranking || [], ['killzone', 'trades', 'pnl_pct', 'winrate', 'profit_factor', 'score']);
 
-            // 4. Corrélation & Autocorrélation
+            // 5. Corrélation & Autocorrélation
             const corr = data.correlations || {};
             const durCorr = corr.duration_vs_profit_corr ?? 0;
             const durElem = document.getElementById('corr-duration');
@@ -736,10 +955,19 @@
             const lagElem = document.getElementById('corr-lag1');
             if (lagElem) lagElem.textContent = lagCorr.toFixed(2);
 
-            // 5. Affichage des Durées Optimales
+            // Séparation des jours profitables et perdants
+            const joursRanking = classements.jours_ranking || [];
+            const joursTop = joursRanking.filter(j => j.pnl_pct >= 0).sort((a, b) => b.score - a.score);
+            const joursFlop = joursRanking.filter(j => j.pnl_pct < 0).sort((a, b) => a.score - b.score);
+
+            // Rendu des tableaux des jours
+            renderTableRows('table-jours-top', joursTop, ['jour', 'trades', 'pnl_pct', 'winrate', 'score']);
+            renderTableRows('table-jours-flop', joursFlop, ['jour', 'trades', 'pnl_pct', 'winrate', 'score']);
+
+            // 6. Affichage des Durées Optimales
             renderTableRows('table-styles-duree', data.styles_duree || [], ['style', 'trades', 'pnl_pct', 'winrate', 'expectancy']);
 
-            // 6. Affichage des Prédictions Futures
+            // 7. Affichage des Prédictions Futures
             const pred = data.predictions || {};
             if (pred.trades_10) {
                 document.getElementById('proj-10-pnl').textContent = `${pred.trades_10.pnl_est_pct >= 0 ? '+' : ''}${pred.trades_10.pnl_est_pct}%`;
